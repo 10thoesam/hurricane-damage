@@ -1,0 +1,15 @@
+% Matches the proposal: Letter, 1in margins, sans-serif 11pt, centered title and abstract heading.
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{fontspec}
+\setmainfont{Arial}
+\usepackage{amsmath,graphicx,booktabs,enumitem,caption,titlesec,float}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{../figures/}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\setlist{nosep}
+\captionsetup{font=small,labelfont=bf}
+\titleformat{\section}{\large\bfseries}{}{0pt}{}
+\titlespacing*{\section}{0pt}{8pt}{2pt}
+\newcommand{\para}[1]{\textbf{#1}\ }
