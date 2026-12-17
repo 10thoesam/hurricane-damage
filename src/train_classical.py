@@ -282,8 +282,11 @@ def plot_cv(table, best):
     Cs, gammas = GRIDS["svm"]["C"], GRIDS["svm"]["gamma"]
     Z = np.array([[svm[(svm["C"] == c) & (svm["gamma"] == g)]["mean_f1"].item() for g in gammas] for c in Cs])
     blues = LinearSegmentedColormap.from_list("blues", ["#cce3fd", "#84b9f3", "#338ced", "#1b64be", "#0e3d7e"])
-    ax_svm.pcolormesh(Z, cmap=blues, edgecolors="white", linewidth=1)
-    middle = (Z.min() + Z.max()) / 2
+    # Colours start at 0.85 (lower cells share the lightest one); otherwise the few
+    # very poor settings would make all the good ones look the same.
+    low = max(Z.min(), 0.85)
+    ax_svm.pcolormesh(Z, cmap=blues, vmin=low, vmax=Z.max(), edgecolors="white", linewidth=1)
+    middle = (low + Z.max()) / 2
     for i, j in np.ndindex(Z.shape):
         is_best = Cs[i] == best["svm"]["C"] and gammas[j] == best["svm"]["gamma"]
         ax_svm.text(j + 0.5, i + 0.5, f"{Z[i, j]:.3f}"[1:], ha="center", va="center", fontsize=6.5,

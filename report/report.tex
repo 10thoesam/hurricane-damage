@@ -1,0 +1,151 @@
+\input{preamble}
+\begin{document}
+\emergencystretch=1em
+\begin{center}
+{\Large\bfseries Detecting Hurricane Damage from Satellite Images}\\[4pt]
+\textbf{Nipun Jayakumar, Tenzin Shrestha, Minh Ngo}\\
+CS 6140 Machine Learning, Fall 2026\\
+Code: \url{https://github.com/10thoesam/hurricane-damage}\\[8pt]
+{\large\bfseries Abstract}
+\end{center}
+\vspace{-4pt}
+After a hurricane, emergency managers must quickly determine which buildings are damaged. We classify 128×128 satellite images of buildings from Hurricane Harvey (2017) as damaged or undamaged. We compare logistic regression, an RBF-kernel SVM and a random forest on handcrafted HOG and color-histogram features with a CNN trained from scratch and a fine-tuned ResNet18 on raw pixels. Our main question is how much performance drops from a balanced test set to an imbalanced one with eight damaged buildings per undamaged one. The deep models are both more accurate and more stable: ResNet18 goes from 0.995 to 0.977 macro-F1 and the CNN from 0.986 to 0.964, while the classical models lose 0.08 to 0.12. We also find that 1,079 of the 2,000 balanced test images are exact copies of training images. We therefore split each drop into parts caused by duplicated images, by different test images and by the class ratio. The class ratio is the largest part for logistic regression, the SVM and both deep models; for the random forest, duplicates matter equally. Tuning the decision threshold on validation data recovers 0.03 to 0.05 macro-F1 for the classical models. Finally, the data pair post-storm “damage” images with pre-storm “no damage” images, so high scores partly reflect recognizing a flooded scene and not only a damaged building.
+
+\section{Introduction}
+\para{Problem.} Given a 128×128 satellite image of a building, predict whether the building is damaged (flooded or structurally damaged) or undamaged. This is a binary classification problem, with damage as the positive class.
+
+\para{Why it matters.} Rapid damage assessment determines where rescue teams and supplies are sent and supports relief and insurance decisions. Manual assessment is slow and does not scale to thousands of buildings. A classifier can act as a fast first pass that directs human attention to the areas most likely to be damaged.
+
+\para{Challenges.} (1) Look-alikes: brown floodwater resembles muddy fields and dirt lots. (2) Cluttered scenes: trees, roads and varied roofs can hide or mimic damage. (3) Imbalance: the training data are balanced, but in a disaster zone most buildings may be damaged. (4) Low resolution: each image holds limited detail about the building.
+
+\para{Contributions.} We (a) compare five models on the same data splits, (b) audit the dataset and measure how duplicated images inflate the balanced test score, (c) separate that effect from the effect of the class ratio, and (d) test class weighting and threshold tuning as remedies.
+
+\section{Dataset}
+We use the Satellite Images of Hurricane Damage dataset by Cao and Choe [1], downloaded from Kaggle. It has four splits: training (5,000 images per class), validation (1,000 per class), balanced test (1,000 per class) and imbalanced test (8,000 damage, 1,000 no damage). Each sample is a 128×128 RGB image, or 49,152 raw values. File names give each building's longitude and latitude. Figure~\ref{fig:samples} shows examples.
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.78\linewidth]{data_audit_pairs.png}
+\caption{Six locations that appear in the data with both labels. Damage images were taken after the storm and no-damage images before it.}\label{fig:samples}
+\end{figure}
+
+\para{Data audit.} Before training we compared the splits and found three issues that affect how results should be read.
+\begin{itemize}
+\item \textbf{Duplicated images.} 1,079 of the 2,000 balanced test images are pixel-identical to training images, and 200 more are identical to validation images. This covers 83\% of its no-damage images and 45\% of its damage images (Figure~\ref{fig:audit}). The imbalanced test set shares no identical image with training or validation, although 3,078 of its images show a location that is also in training.
+\item \textbf{Before and after images.} Our proposal described all images as post-hurricane. In fact, the dataset's authors cropped the undamaged images from imagery captured \emph{before} the storm [1]. Every location that repeats within a split has one image of each label. A model can therefore score well by recognizing a flooded scene or the conditions on the day of capture.
+\item \textbf{Shortcuts.} On the imbalanced test set, a nearest-neighbor classifier that sees only the coordinates reaches 0.737 balanced accuracy, and logistic regression on six color statistics (the mean and standard deviation of each RGB channel) reaches 0.776. Chance is 0.5. Useful models must clearly beat both.
+\end{itemize}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.86\linewidth]{data_audit.png}
+\caption{Left: training image locations by class. Right: share of each test class already seen in training or validation.}\label{fig:audit}
+\end{figure}
+
+\section{Methods}
+\para{Features for classical models.} We extract 1,764 HOG values [2] (9 orientations, 16×16-pixel cells, 2×2-cell blocks), which describe edges and shape, and 192 color values (32-bin histograms of the R, G, B, H, S and V channels), which capture cues such as floodwater. For logistic regression and the SVM, the 1,956 features are standardized with training-set statistics, and we tested PCA as an option.
+
+\para{Classical models.} Using scikit-learn [3], we train logistic regression, an SVM with an RBF kernel and a random forest. SVM decision values are mapped to scores with a sigmoid that keeps 0.5 exactly at the SVM's own decision boundary.
+
+\para{CNN from scratch.} In PyTorch [4], we use four blocks of 3×3 convolution, batch normalization, ReLU and max-pooling with 32, 64, 128 and 256 filters, followed by global average pooling, dropout and one output (389,153 parameters). Pixels are scaled to [0, 1] and normalized. Training images are randomly flipped and rotated by multiples of 90°, since overhead images have no fixed orientation. We train with binary cross-entropy and AdamW (batch size 64, cosine learning-rate decay) for 30 epochs and keep the epoch with the lowest validation loss.
+
+\para{ResNet18.} We replace the last layer of an ImageNet-pretrained ResNet18 [5] with one output and fine-tune all 11.2 million parameters for up to 10 epochs. Its learning rate ($3\times10^{-4}$, out of three values) was chosen by validation loss, not cross-validation.
+
+\para{Hyperparameter tuning.} We use 5-fold cross-validation on the training set and select by macro-F1. Because the same building can appear twice, folds are grouped by location so that a building is never in both the training and held-out part. CNN cross-validation runs use a fixed 10 epochs. No test image was used for any choice.
+
+\para{Evaluation.} We report accuracy, macro-F1, per-class precision and recall, and ROC-AUC on both test sets at a threshold of 0.5. The 95\% confidence intervals come from 2,000 bootstrap resamples of buildings. To explain the drop between test sets, we compute macro-F1 at four points: (A) the balanced test set as published; (B) only its 721 unseen images (550 damage, 171 no damage), reweighted to 50:50; (C) the imbalanced test set reweighted to 50:50; and (D) the imbalanced test set as published. Then A$-$B estimates the effect of duplicated images, B$-$C the effect of different test images, and C$-$D the effect of the class ratio alone.
+
+\section{Results}
+\para{Effect of hyperparameters.} Table~\ref{tab:cv} and Figures~\ref{fig:cv} and~\ref{fig:cvcnn} show the cross-validation results. The SVM is the most sensitive: a $\gamma$ that is too large lowers macro-F1 from 0.946 to 0.768, while any $C$ from 10 to 1000 works equally well at the best $\gamma$. The random forest levels off at about depth 15 and 300 trees. All 12 CNN settings fall between 0.956 and 0.967, so the CNN is not sensitive in this range, although 32 base filters beat 16 at every learning rate and dropout rate.
+
+\begin{table}[H]\centering\small
+\caption{Five-fold cross-validation on the training set (mean ± standard deviation over folds).}\label{tab:cv}
+\input{tables/cv}
+\end{table}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.95\linewidth]{cv_classical.png}
+\caption{Cross-validated macro-F1 of the classical models. The outlined SVM cell is the selected setting.}\label{fig:cv}
+\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.72\linewidth]{cv_cnn.png}
+\caption{Cross-validated macro-F1 of the CNN.}\label{fig:cvcnn}
+\end{figure}
+
+\para{Which features matter.} Color is more informative than shape. With the selected settings, color histograms alone give a cross-validated macro-F1 of 0.867 (logistic regression), 0.943 (SVM) and 0.946 (random forest), against 0.859, 0.900 and 0.858 for HOG alone. Combining them helps logistic regression (0.918) and does little for the SVM (0.946), but hurts the random forest (0.930), possibly because 1,764 HOG columns crowd out 192 color columns. If $\gamma$ is rescaled for the smaller feature count, the color-only SVM reaches 0.953. We kept both feature sets, as planned in our proposal.
+
+\para{Test performance.} Table~\ref{tab:main} gives the main results. On both test sets ResNet18 is best, followed by the CNN, and both are ahead of every classical model. On the imbalanced set ResNet18 misses 77 of 8,000 damaged buildings and raises 9 false alarms, the CNN misses 101 and raises 30, and the SVM misses 527 and raises 39. The CNN result is stable: over three random seeds its imbalanced macro-F1 is 0.962 ± 0.002. Predicting “damage” for every image would already give 0.889 accuracy on this set but only 0.471 macro-F1, which is why we focus on macro-F1.
+
+\begin{table}[H]\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\caption{Test performance at threshold 0.5. “Balanced” is the published set, including duplicated images.}\label{tab:main}
+\input{tables/main}
+\end{table}
+
+\para{Key question: how much does performance drop?} Every model drops (Table~\ref{tab:dec}, Figure~\ref{fig:shift}), but by very different amounts: 0.117 for logistic regression, 0.106 for the SVM and 0.079 for the random forest, against 0.022 for the CNN and 0.018 for ResNet18.
+
+The \textbf{class ratio} is the largest part of the drop for every model except the random forest, where duplicated images matter equally. Changing the ratio does not make a model worse at recognizing either class. Instead, with eight damaged buildings per undamaged one, even a small miss rate produces many wrong “no damage” predictions. The SVM still finds 96\% of undamaged buildings, but its precision on that class falls from 0.966 to 0.646. The deep models make fewer errors on damaged buildings, so the same change in ratio hurts them less.
+
+\textbf{Duplicated images} inflate the balanced score by 0.053 for the random forest and 0.033 for the SVM, the two models that can most easily memorize training examples. For logistic regression and the CNN the estimate is smaller and its interval includes zero. Without the audit, we would have wrongly blamed this part of the drop on class imbalance.
+
+\begin{table}[H]\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{Parts of the macro-F1 drop from the balanced to the imbalanced test set, with 95\% confidence intervals. Positive values are performance lost. Parts may not add up exactly because of rounding.}\label{tab:dec}
+\input{tables/decomposition}
+\end{table}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.88\linewidth]{shift.png}
+\caption{Macro-F1 of each model as one factor changes at a time. * = reweighted to the stated class ratio.}\label{fig:shift}
+\end{figure}
+
+\para{Can the drop be reduced?} We tested two remedies, both assuming that the 8:1 ratio is known in advance (Table~\ref{tab:mit}, Figure~\ref{fig:thr}). \emph{Class weighting} retrains each model with damage weighted 8:1. It helps logistic regression (+0.050) and the random forest (+0.018), but not the CNN. It leaves the SVM's predictions completely unchanged, because at $C=100$ no training point reaches the penalty limit that the weights control. \emph{Threshold tuning} picks the threshold that maximizes macro-F1 on validation data reweighted to 8:1. It needs no retraining and improves all three classical models by 0.031 to 0.048 and ResNet18 by 0.010. The CNN's gain is within the margin of error. The cost is more false alarms: the SVM finds 98.3\% of damaged buildings instead of 93.4\%, but recognizes 83.7\% of undamaged buildings instead of 96.1\%. For triage, where a missed damaged building is worse than an unnecessary check, this trade is usually worthwhile.
+
+\begin{table}[H]\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{Macro-F1 on the imbalanced test set with each remedy. “Tuned” uses the cutoff chosen on validation data. We did not train a class-weighted ResNet18.}\label{tab:mit}
+\input{tables/mitigation}
+\end{table}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.86\linewidth]{threshold.png}
+\caption{Left: effect of the decision threshold. Right: remedies compared. The prior-shift formula sets the threshold to 1/9, which assumes well-calibrated scores; the random forest's are not, so it does worse.}\label{fig:thr}
+\end{figure}
+
+\section{Error Analysis}
+\para{Missed damage.} Figure~\ref{fig:fn} shows the most confident misses. Several of the CNN's and ResNet18's show debris or broken roofs on dry, green land, with no visible floodwater. This fits the concern from our audit: the models seem to rely heavily on signs of flooding, and some of their most confident mistakes are structural damage without water.
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.84\linewidth]{errors_fn.png}
+\caption{Damaged buildings that each model most confidently called undamaged (imbalanced test set).}\label{fig:fn}
+\end{figure}
+
+\para{False alarms.} The most confident false alarms (Figure~\ref{fig:fp}) include open brown or green fields, river banks and large gray roofs, which supports the look-alike challenge. Undamaged images in the quarter with the most brown pixels are misclassified 6.4\% of the time by the CNN, against 0.4\% to 3.6\% in the other quarters. Images with few edges, such as open land, are also harder: 8.0\% in the lowest quarter against 0.8\% in the highest.
+
+\para{Other patterns.} Bright, detailed scenes hide damage: the SVM misses 15.9\% of damaged buildings in the quarter of images with the most edges, against 3.0\% in the quarter with the fewest. We found no steady link between errors and the share of green pixels, so tree cover does not stand out as a main cause. These measures are simple pixel rules, so they show correlation and not cause.
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.84\linewidth]{errors_fp.png}
+\caption{Undamaged buildings that each model most confidently called damaged (imbalanced test set).}\label{fig:fp}
+\end{figure}
+
+\section{Limitations}
+\begin{itemize}
+\item \textbf{One storm, before and after images.} Labels are tied to the date of capture, so these scores may not carry over to telling damaged from undamaged buildings within the same post-storm image, which is the real task.
+\item \textbf{Nearby images.} Neighboring images overlap on the ground. On the part of the imbalanced set that overlaps no training or validation image, macro-F1 falls to 0.862 for the CNN and 0.903 for ResNet18. That subset has only 62 undamaged images and a more extreme class ratio, so these values are uncertain.
+\item \textbf{Small clean subset.} Only 171 unseen undamaged images remain in the balanced test set, so the estimates for duplicated images have wide intervals. Seen and unseen images may also differ in difficulty.
+\item \textbf{Known class ratio.} Our remedies assume 8:1, which we took from the test set's design. In practice it would have to be estimated.
+\item \textbf{Tuning.} ResNet18 was trained with one seed, and its best learning rate was the largest one we tried. The validation set was used both to choose training epochs and to tune thresholds.
+\end{itemize}
+
+\section{Conclusion}
+Deep models clearly outperform classical models on handcrafted features, and they also hold up better under class imbalance. Fine-tuning a pretrained ResNet18 gives the best result, with 0.977 macro-F1 on the imbalanced test set and 0.986 after threshold tuning. Most of the drop on imbalanced data comes from the class ratio itself, and a threshold tuned on validation data is a cheap and effective remedy for the classical models. Checking the data mattered as much as choosing the model: more than half of the balanced test set was duplicated from training, and the labels compare images from before and after the storm. The most useful next step would be to test on undamaged buildings photographed after a storm, ideally from a different hurricane.
+
+\section{References}
+{\small
+[1] Q. D. Cao and Y. Choe. Deep learning based damage detection on post-hurricane satellite imagery. arXiv:1807.01688, 2018. Dataset: IEEE DataPort, doi:10.21227/sdad-1e56.\\
+{}[2] N. Dalal and B. Triggs. Histograms of oriented gradients for human detection. CVPR, 2005.\\
+{}[3] F. Pedregosa et al. Scikit-learn: Machine learning in Python. Journal of Machine Learning Research, 12:2825–2830, 2011.\\
+{}[4] A. Paszke et al. PyTorch: An imperative style, high-performance deep learning library. NeurIPS, 2019.\\
+{}[5] K. He, X. Zhang, S. Ren, and J. Sun. Deep residual learning for image recognition. CVPR, 2016.
+}
+\end{document}

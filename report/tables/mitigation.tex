@@ -1,0 +1,11 @@
+\begin{tabular}{lccccc}
+\toprule
+Model & Threshold 0.5 & Class weights & Tuned & Cutoff & Gain from tuning [95\% CI] \\
+\midrule
+Logistic regression & 0.824 & 0.874 & 0.866 & 0.22 & $+0.042$ [$0.033$, $0.052$] \\
+SVM (RBF) & 0.868 & 0.868 & 0.916 & 0.11 & $+0.048$ [$0.037$, $0.058$] \\
+Random forest & 0.883 & 0.901 & 0.914 & 0.37 & $+0.031$ [$0.021$, $0.040$] \\
+CNN (from scratch) & 0.964 & 0.965 & 0.968 & 0.10 & $+0.004$ [$-0.002$, $0.010$] \\
+ResNet18 (fine-tuned) & 0.977 & -- & 0.986 & 0.09 & $+0.010$ [$0.006$, $0.014$] \\
+\bottomrule
+\end{tabular}

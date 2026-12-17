@@ -1,0 +1,82 @@
+{
+  "feature_dims": {
+    "hog": 1764,
+    "color": 192,
+    "both": 1956
+  },
+  "models": {
+    "logreg": {
+      "params": {
+        "pca": null,
+        "C": 0.01
+      },
+      "at_grid_edge": [],
+      "cv_mean_f1": 0.9181971399163567,
+      "cv_std_f1": 0.008530096436645238,
+      "cv_mean_acc": 0.9182018337254585,
+      "cv_std_acc": 0.008528075711352555,
+      "input_dims": 1956,
+      "pca_dims": null,
+      "train_seconds": 0.29,
+      "weighted": {
+        "class_weight": {
+          "0": 0.2222222222222222,
+          "1": 1.7777777777777777
+        },
+        "train_seconds": 0.14
+      }
+    },
+    "svm": {
+      "params": {
+        "pca": null,
+        "C": 100.0,
+        "gamma": 0.0003
+      },
+      "at_grid_edge": [],
+      "cv_mean_f1": 0.9458929963008712,
+      "cv_std_f1": 0.007396883010266464,
+      "cv_mean_acc": 0.9459014891503722,
+      "cv_std_acc": 0.007391694862890198,
+      "input_dims": 1956,
+      "pca_dims": null,
+      "train_seconds": 22.23,
+      "sigmoid_slope": 4.149589357003503,
+      "sigmoid_intercept": 0.0,
+      "calibration_seconds": 29.35,
+      "n_support_vectors": 3880,
+      "weighted": {
+        "class_weight": {
+          "0": 0.2222222222222222,
+          "1": 1.7777777777777777
+        },
+        "train_seconds": 22.42,
+        "sigmoid_slope": 3.7428308395446925,
+        "sigmoid_intercept": 0.0,
+        "calibration_seconds": 31.0,
+        "n_support_vectors": 3880
+      }
+    },
+    "rf": {
+      "params": {
+        "max_depth": 30,
+        "n_estimators": 600
+      },
+      "at_grid_edge": [],
+      "cv_mean_f1": 0.930279177706813,
+      "cv_std_f1": 0.010250607835339787,
+      "cv_mean_acc": 0.9302985862996465,
+      "cv_std_acc": 0.01023575852702066,
+      "input_dims": 1956,
+      "pca_dims": null,
+      "train_seconds": 17.99,
+      "weighted": {
+        "class_weight": {
+          "0": 0.2222222222222222,
+          "1": 1.7777777777777777
+        },
+        "train_seconds": 20.46
+      }
+    }
+  },
+  "total_seconds": 3969.7
+}

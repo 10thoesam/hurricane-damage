@@ -1,0 +1,9 @@
+models,error_type,errors_each,shared_errors,errors_by_any,jaccard,expected_shared_if_independent
+svm+cnn,false_positive,39/30,10,59,0.16949,1.17000
+svm+cnn,false_negative,527/101,49,579,0.08463,6.65338
+svm+resnet18,false_positive,39/9,5,43,0.11628,0.35100
+svm+resnet18,false_negative,527/77,32,572,0.05594,5.07238
+cnn+resnet18,false_positive,30/9,6,33,0.18182,0.27000
+cnn+resnet18,false_negative,101/77,38,140,0.27143,0.97213
+svm+cnn+resnet18,false_positive,39/30/9,5,62,0.08065,0.01053
+svm+cnn+resnet18,false_negative,527/101/77,20,606,0.03300,0.06404

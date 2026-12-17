@@ -11,7 +11,7 @@ How each data split is used:
     test_*    only scored once by the finished models; never used for a choice
 
 CV results are stored after every configuration, so an interrupted run resumes.
-Delete results/deep_cv.csv to redo the CV (needed if CV_EPOCHS or the model changes).
+Delete results/deep_cv.csv and results/deep_cv_folds.csv to redo the CV (needed if CV_EPOCHS or the model changes).
 Everything is seeded, but GPU arithmetic is not bit-for-bit deterministic, so a
 re-run can differ slightly.
 """
@@ -41,7 +41,7 @@ GRID = {"lr": [3e-4, 1e-3, 3e-3], "filters": [16, 32], "dropout": [0.2, 0.5]}
 CV_EPOCHS = 10           # fixed length; the last epoch is scored (no peeking at the fold)
 
 # --- final CNN ---
-FINAL_EPOCHS = 30        # upper limit, early stopping usually ends sooner
+FINAL_EPOCHS = 30        # upper limit
 FINAL_PATIENCE = 8       # stop after this many epochs without a lower val loss
 SEEDS = [0, 1, 2]        # seed 0 is the reported "cnn", fixed before seeing any result
 POS_WEIGHT = 8.0         # assumed deployment prior, damage : no_damage = 8 : 1
@@ -370,7 +370,8 @@ def plot_learning_curves():
             style_axes(ax)
         axes[0, col].set_title(title, fontsize=10, color=INK)
         axes[1, col].set_xlabel("Epoch", fontsize=10, color=INK)
-    axes[0, 0].legend(fontsize=9, frameon=False, loc="upper right")
+    fig.legend(*axes[0, 0].get_legend_handles_labels(), fontsize=9, frameon=False, ncols=3,
+               loc="outside upper center")
     fig.savefig(data.FIGURES_DIR / "learning_curves.png", dpi=200)
     plt.close(fig)
 

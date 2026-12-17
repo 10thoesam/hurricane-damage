@@ -1,0 +1,7 @@
+model,error_type,class_size,errors,error_rate,confident_errors,confident_share_of_errors
+svm,false_positive,1000,39,0.03900,7,0.17949
+svm,false_negative,8000,527,0.06588,118,0.22391
+cnn,false_positive,1000,30,0.03000,7,0.23333
+cnn,false_negative,8000,101,0.01263,27,0.26733
+resnet18,false_positive,1000,9,0.00900,1,0.11111
+resnet18,false_negative,8000,77,0.00962,32,0.41558

@@ -1,0 +1,10 @@
+\begin{tabular}{lllc}
+\toprule
+Model & Tuned & Selected & CV macro-F1 \\
+\midrule
+Logistic regression & $C$ ($10^{-4}$ to $1$), PCA & $C=0.01$, no PCA & $0.918 \pm 0.009$ \\
+SVM (RBF) & $C$, $\gamma$, PCA & $C=100$, $\gamma=0.0003$, no PCA & $0.946 \pm 0.007$ \\
+Random forest & trees, maximum depth & 600 trees, depth 30 & $0.930 \pm 0.010$ \\
+CNN (from scratch) & learning rate, filters, dropout & lr 0.001, 32 filters, dropout 0.2 & $0.966 \pm 0.003$ \\
+\bottomrule
+\end{tabular}
