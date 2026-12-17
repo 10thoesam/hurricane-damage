@@ -84,6 +84,8 @@ python src/train_deep.py all      # about 70 min on an Apple M4 Pro GPU
 
 Results are in `results/`, figures in `figures/`, and the report source is `report/report.tex` (build with `tectonic report/report.tex`).
 
+The report uses 11-point Arial for its main text. To build it from source, install Tectonic and the Arial regular, bold and italic fonts so they are available to the TeX engine (`report/preamble.tex` uses `fontspec` and `\setmainfont{Arial}`). Arial is embedded in the supplied PDF, so viewing it does not require installing the fonts.
+
 ## Dataset reference
 
 Q. D. Cao and Y. Choe. Deep learning based damage detection on post-hurricane satellite imagery. arXiv:1807.01688, 2018.
