@@ -54,7 +54,7 @@ We use the Satellite Images of Hurricane Damage dataset by Cao and Choe [1], dow
 \para{Evaluation.} We report accuracy, macro-F1, per-class precision and recall, and ROC-AUC on both test sets at a threshold of 0.5. The 95\% confidence intervals come from 2,000 bootstrap resamples of buildings. To explain the drop between test sets, we compute macro-F1 at four points: (A) the balanced test set as published; (B) only its 721 unseen images (550 damage, 171 no damage), reweighted to 50:50; (C) the imbalanced test set reweighted to 50:50; and (D) the imbalanced test set as published. Then A$-$B estimates the effect of duplicated images, B$-$C the effect of different test images, and C$-$D the effect of the class ratio alone.
 
 \section{Results}
-\para{Effect of hyperparameters.} Table~\ref{tab:cv} and Figures~\ref{fig:cv} and~\ref{fig:cvcnn} show the cross-validation results. The SVM is the most sensitive: a $\gamma$ that is too large lowers macro-F1 from 0.946 to 0.768, while any $C$ from 10 to 1000 works equally well at the best $\gamma$. The random forest levels off at about depth 15 and 300 trees. All 12 CNN settings fall between 0.956 and 0.967, so the CNN is not sensitive in this range, although 32 base filters beat 16 at every learning rate and dropout rate.
+\para{Effect of hyperparameters.} Table~\ref{tab:cv} and Figures~\ref{fig:cv} and~\ref{fig:cvcnn} summarize hyperparameter selection. PCA did not improve the best cross-validated macro-F1: logistic regression achieved 0.907 with 400 components versus 0.918 without PCA, while the SVM achieved 0.945 with 800 components versus 0.946 without PCA. The SVM is the most sensitive: a $\gamma$ that is too large lowers macro-F1 from 0.946 to 0.768, while any $C$ from 10 to 1000 works equally well at the best $\gamma$. The random forest levels off at about depth 15 and 300 trees. All 12 CNN settings fall between 0.956 and 0.967, so the CNN is not sensitive in this range, although 32 base filters beat 16 at every learning rate and dropout rate.
 
 \begin{table}[H]\centering\small
 \caption{Five-fold cross-validation on the training set (mean ± standard deviation over folds).}\label{tab:cv}
@@ -98,7 +98,7 @@ The \textbf{class ratio} is the largest part of the drop for every model except 
 \caption{Macro-F1 of each model as one factor changes at a time. * = reweighted to the stated class ratio.}\label{fig:shift}
 \end{figure}
 
-\para{Can the drop be reduced?} We tested two remedies, both assuming that the 8:1 ratio is known in advance (Table~\ref{tab:mit}, Figure~\ref{fig:thr}). \emph{Class weighting} retrains each model with damage weighted 8:1. It helps logistic regression (+0.050) and the random forest (+0.018), but not the CNN. It leaves the SVM's predictions completely unchanged, because at $C=100$ no training point reaches the penalty limit that the weights control. \emph{Threshold tuning} picks the threshold that maximizes macro-F1 on validation data reweighted to 8:1. It needs no retraining and improves all three classical models by 0.031 to 0.048 and ResNet18 by 0.010. The CNN's gain is within the margin of error. The cost is more false alarms: the SVM finds 98.3\% of damaged buildings instead of 93.4\%, but recognizes 83.7\% of undamaged buildings instead of 96.1\%. For triage, where a missed damaged building is worse than an unnecessary check, this trade is usually worthwhile.
+\para{Can the drop be reduced?} We tested two remedies, both assuming that the 8:1 ratio is known in advance (Table~\ref{tab:mit}, Figure~\ref{fig:thr}). \emph{Class weighting} retrains each model with damage weighted 8:1. It helps logistic regression (+0.050) and the random forest (+0.018), but not the CNN. It leaves the SVM's predictions completely unchanged, because at $C=100$ no training point reaches the penalty limit that the weights control. \emph{Threshold tuning} picks the threshold that maximizes macro-F1 on validation data reweighted to 8:1. Threshold tuning alone improves macro-F1 by 0.031 to 0.048 for the classical models and 0.010 for ResNet18; the CNN's gain is within the margin of error. Combining remedies did not consistently help: the random forest achieved 0.901 with weighting alone, 0.890 with weighting plus threshold tuning, and 0.914 with threshold tuning alone. For the SVM, threshold tuning trades fewer missed damaged buildings for more false alarms: damage recall increases from 93.4\% to 98.3\%, while undamaged recall decreases from 96.1\% to 83.7\%. This trade-off may be useful for triage when missing a damaged building carries a higher cost than an unnecessary inspection.
 
 \begin{table}[H]\centering\footnotesize
 \setlength{\tabcolsep}{4pt}
@@ -112,7 +112,15 @@ The \textbf{class ratio} is the largest part of the drop for every model except 
 \end{figure}
 
 \section{Error Analysis}
-\para{Missed damage.} Figure~\ref{fig:fn} shows the most confident misses. Several of the CNN's and ResNet18's show debris or broken roofs on dry, green land, with no visible floodwater. This fits the concern from our audit: the models seem to rely heavily on signs of flooding, and some of their most confident mistakes are structural damage without water.
+\para{Missed damage.}
+Figure~\ref{fig:fn} shows the most confident misses. Several
+deep-model misses show debris or broken roofs without visible
+floodwater, consistent with the concern that the models rely
+on flooding cues. The CNN and ResNet18 missed 38 of the same
+damaged images, out of 101 and 77 misses respectively.
+Twenty damaged images were missed by all three analyzed
+models (SVM, CNN and ResNet18), suggesting that some difficult
+examples persist across model families.
 
 \begin{figure}[H]\centering
 \includegraphics[width=0.84\linewidth]{errors_fn.png}
@@ -121,7 +129,7 @@ The \textbf{class ratio} is the largest part of the drop for every model except 
 
 \para{False alarms.} The most confident false alarms (Figure~\ref{fig:fp}) include open brown or green fields, river banks and large gray roofs, which supports the look-alike challenge. Undamaged images in the quarter with the most brown pixels are misclassified 6.4\% of the time by the CNN, against 0.4\% to 3.6\% in the other quarters. Images with few edges, such as open land, are also harder: 8.0\% in the lowest quarter against 0.8\% in the highest.
 
-\para{Other patterns.} Bright, detailed scenes hide damage: the SVM misses 15.9\% of damaged buildings in the quarter of images with the most edges, against 3.0\% in the quarter with the fewest. We found no steady link between errors and the share of green pixels, so tree cover does not stand out as a main cause. These measures are simple pixel rules, so they show correlation and not cause.
+\para{Other patterns.} The SVM misses 15.9\% of damaged buildings in the quarter of images with the highest edge density, compared with 3.0\% in the lowest quarter. One possible explanation is that visual clutter makes damage cues harder to distinguish, although this analysis does not establish the cause. We found no steady link between errors and the share of green pixels, so tree cover does not stand out as a main cause. These measures are simple pixel rules, so they show correlation and not cause.
 
 \begin{figure}[H]\centering
 \includegraphics[width=0.84\linewidth]{errors_fp.png}
