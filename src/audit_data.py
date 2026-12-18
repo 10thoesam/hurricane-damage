@@ -1,14 +1,14 @@
-"""Audit the dataset before trusting any score computed on it.
+"""audit the dataset before we trust any score we get on it
 
-Run:  .venv/bin/python src/audit_data.py
-Writes results/audit.json, figures/samples.png, figures/data_audit.png and
-figures/data_audit_pairs.png.
+run ->  .venv/bin/python src/audit_data.py
+writes results/audit.json, figures/samples.png, figures/data_audit.png and
+figures/data_audit_pairs.png
 
-Questions answered
-  1. How many images per split and class, and how many are exact copies?
-  2. Do splits share buildings (same lon_lat in the file name)?
-  3. Do test tiles overlap training tiles (near-duplicates)?
-  4. Can the label be guessed without looking at damage (location, mean colour)?
+what we check
+  1. how many images per split and class, and how many are exact copies
+  2. do splits share buildings (same lon_lat in the file name)
+  3. do test tiles overlap training tiles (near duplicates)
+  4. can the label be guessed w/o looking at damage at all (location, mean color)
 """
 import json
 from collections import defaultdict
@@ -29,33 +29,36 @@ import data
 
 SPLITS = list(data.SPLIT_DIRS)
 TEST_SPLITS = ("test_bal", "test_imb")
-CLASS_COLORS = {0: "#0072b2", 1: "#d55e00"}  # blue / vermillion (colorblind-safe)
+# blue / vermillion, colorblind safe
+CLASS_COLORS = {0: "#0072b2", 1: "#d55e00"}
 CLASS_LABELS = {0: "no damage", 1: "damage"}
 
 
 def lonlat(split):
-    """[N, 2] array of longitude, latitude parsed from the file names."""
+    """[N, 2] array of lon, lat pulled from the file names"""
     return np.array([[float(v) for v in b.split("_")] for b in data.building_ids(split)])
 
 
 def to_metres(ll):
-    """Flat-earth approximation, accurate enough for distances below 1 km."""
+    """flat earth approx, good enough for distances under 1 km"""
     ll = np.asarray(ll)
-    x = ll[:, 0] * 111_320 * np.cos(np.radians(29.5))  # 29.5 N: middle of the study area
+    # 29.5 N is roughly the middle of the study area
+    x = ll[:, 0] * 111_320 * np.cos(np.radians(29.5))
     return np.column_stack([x, ll[:, 1] * 110_900])
 
 
 def by_class(y, mask=None):
-    """Count images per class, optionally only where mask is True."""
+    """count images per class, optionally only where mask is True"""
     y = y if mask is None else y[mask]
     return {"no_damage": int((y == 0).sum()), "damage": int((y == 1).sum()), "total": int(len(y))}
 
 
 def overlap_table(hashes, ids, labels):
-    """Pairwise split overlaps, counted as images of split B that also occur in split A."""
+    """overlap between every pair of splits -> counted as images of split B that also show up in split A"""
     out = {}
     for i, a in enumerate(SPLITS):
-        labels_at = defaultdict(set)  # location -> labels it has in split a
+        # location -> labels it has in split a
+        labels_at = defaultdict(set)
         for b, lab in zip(ids[a], labels[a]):
             labels_at[b].add(int(lab))
         hashes_a = set(hashes[a])
@@ -75,11 +78,11 @@ def overlap_table(hashes, ids, labels):
 
 
 def pixel_size(images, labels, coords, n_pairs=400):
-    """Estimate metres per pixel from neighbouring training tiles of one class.
+    """estimate metres per pixel from neighbouring training tiles of the same class
 
-    Tiles of two buildings 10-40 m apart should show shifted copies of the same
-    ground. We measure the shift by phase correlation, keep pairs whose overlap
-    really matches (correlation > 0.9), and compare shift with map distance.
+    tiles of two buildings 10-40 m apart should be shifted copies of the same
+    ground / we measure the shift w/ phase correlation, keep pairs where the
+    overlap actually matches (correlation > 0.9), then compare shift to map distance
     """
     rng = np.random.default_rng(data.SEED)
     pairs = []
@@ -107,7 +110,7 @@ def pixel_size(images, labels, coords, n_pairs=400):
 
 
 def near_tiles(coords, labels, tile_m):
-    """Share of test images whose tile overlaps a training tile of the same label."""
+    """share of test images whose tile overlaps a training tile w/ the same label"""
     out = {}
     for s in TEST_SPLITS:
         out[s] = {}
@@ -122,7 +125,7 @@ def near_tiles(coords, labels, tile_m):
 
 
 def score_shortcut(model, Xtr, ytr, Xte, yte, masks):
-    """Fit a 'shortcut' classifier that never sees damage and score it."""
+    """fit a 'shortcut' classifier that never even sees the damage and score it"""
     model.fit(Xtr, ytr)
     p = model.predict_proba(Xte)[:, 1]
     out = {}
@@ -136,13 +139,13 @@ def score_shortcut(model, Xtr, ytr, Xte, yte, masks):
 
 
 def colour_stats(X):
-    """Mean and standard deviation of each RGB channel (6 numbers per image)."""
+    """mean and std of each RGB channel -> 6 numbers per image"""
     X = X.astype(np.float32) / 255
     return np.hstack([X.mean(axis=(1, 2)), X.std(axis=(1, 2))])
 
 
 def fig_samples(X, y):
-    """Four random training tiles per class."""
+    """4 random training tiles per class"""
     rng = np.random.default_rng(data.SEED)
     fig, axes = plt.subplots(2, 4, figsize=(6.5, 3.45))
     for row, c in zip(axes, (1, 0)):
@@ -156,7 +159,7 @@ def fig_samples(X, y):
 
 
 def fig_pairs(X, y, ids, n=6):
-    """Locations that occur in both classes: same building, two acquisitions."""
+    """locations that show up in both classes -> same building, two diffrent acquisitions"""
     where = defaultdict(dict)
     for i, (b, c) in enumerate(zip(ids, y)):
         where[b][int(c)] = i
@@ -174,7 +177,7 @@ def fig_pairs(X, y, ids, n=6):
 
 
 def fig_audit(coords, labels, hashes, ids):
-    """Left: where the training tiles are. Right: how much of each test set was already seen."""
+    """left -> where the training tiles are / right -> how much of each test set we already saw"""
     plt.rcParams.update({"font.size": 8, "axes.spines.top": False, "axes.spines.right": False})
     fig, (ax, bx) = plt.subplots(1, 2, figsize=(6.5, 2.9), width_ratios=[1.15, 1])
     for c in (1, 0):
@@ -246,11 +249,12 @@ def main():
         "lon": [float(coords[s][labels[s] == c][:, 0].min()), float(coords[s][labels[s] == c][:, 0].max())],
         "lat": [float(coords[s][labels[s] == c][:, 1].min()), float(coords[s][labels[s] == c][:, 1].max())]}
         for c in (0, 1)} for s in SPLITS}
-    east = float(coords["train"][labels["train"] == 0][:, 0].max())  # no no_damage training tile lies east of this
+    # no no_damage training tile is east of this
+    east = float(coords["train"][labels["train"] == 0][:, 0].max())
     audit["east_of_all_no_damage_training_tiles"] = {
         "longitude": east, **{s: by_class(labels[s], coords[s][:, 0] > east) for s in SPLITS}}
 
-    # Shortcut 1: location only. k is chosen by grouped cross-validation on train.
+    # shortcut 1 -> location only, k picked w/ grouped cv on train
     ks, cv = (1, 5, 15, 45, 101), data.cv_splits()
     cv_acc = {k: float(cross_val_score(KNeighborsClassifier(k), metres["train"], labels["train"], cv=cv).mean())
               for k in ks}
@@ -260,7 +264,7 @@ def main():
         "k": k, "cv_accuracy_by_k": {str(a): round(b, 4) for a, b in cv_acc.items()},
         **score_shortcut(KNeighborsClassifier(k), metres["train"], labels["train"],
                          metres["test_imb"], labels["test_imb"], masks)}
-    # Shortcut 2: mean and spread of the three colour channels, i.e. overall look of the scene.
+    # shortcut 2 -> mean and spread of the 3 color channels, basically the overall look of the scene
     audit["colour_statistics_only_logreg_on_test_imb"] = score_shortcut(
         make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000)),
         colour_stats(images["train"]), labels["train"], colour_stats(images["test_imb"]), labels["test_imb"], masks)

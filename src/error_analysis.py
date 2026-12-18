@@ -1,12 +1,12 @@
-"""Look at what the models get wrong on the imbalanced test set (threshold 0.5).
+"""look at what the models get wrong on the imbalanced test set (threshold 0.5)
 
-Run:  .venv/bin/python src/error_analysis.py
-Compares the best classical model (highest validation macro-F1) with the CNN and
-ResNet-18. Writes
-  results/error_summary.csv     errors by type, and how many are confident
-  results/error_overlap.csv     how far pairs of models fail on the same images
+run ->  .venv/bin/python src/error_analysis.py
+compares the best classical model (highest val macro f1) w/ the cnn and
+resnet-18, writes
+  results/error_summary.csv     errors by type and how many are confident
+  results/error_overlap.csv     how much pairs of models fail on the same images
   results/error_samples.csv     files shown in the two contact sheets
-  results/error_correlates.csv  error rate per quartile of simple image measures
+  results/error_correlates.csv  error rate per quartile of some simple image measures
   figures/errors_fp.png, errors_fn.png, errors_correlates.png
 """
 from itertools import combinations
@@ -23,14 +23,16 @@ from sklearn.metrics import f1_score
 import data
 from evaluate import COLORS, DASHES, MARKERS, NAMES, load_preds, parse_dirs, set_style
 
-CONFIDENT = 0.9  # an error is confident if the wrong class got at least this probability
-N_SHOW = 6       # images per model in each contact sheet
+# an error counts as confident if the wrong class got at least this probability
+CONFIDENT = 0.9
+# images per model in each contact sheet
+N_SHOW = 6
 FEATURES = {"green_fraction": "Green fraction", "brown_fraction": "Brown fraction",
             "brightness": "Brightness", "edge_density": "Edge density"}
 
 
 def choose_models(preds):
-    """Best classical model by validation macro-F1 (never by test), then the deep models."""
+    """best classical model by val macro f1 (never test), then the deep models"""
     y = data.list_split("val")[1]
     classical = [m for m in ("logreg", "svm", "rf") if m in preds]
     val = {m: f1_score(y, preds[m]["val"] >= 0.5, average="macro") for m in classical}
@@ -40,12 +42,12 @@ def choose_models(preds):
 
 
 def image_measures(X):
-    """Four simple measures per image. Rules are hand-set proxies, not land-cover labels.
+    """4 simple measures per image / the rules are hand set proxies, not actual land cover labels
 
-    green_fraction: pixels where green is the strongest channel by 5% or more (trees, grass)
-    brown_fraction: pixels with red >= green > blue by 8% or more (soil, muddy water, some roofs)
-    brightness:     mean grey level, 0-1
-    edge_density:   pixels whose Sobel gradient of the grey image exceeds 0.25 (texture, clutter)
+    green_fraction -> pixels where green is the strongest channel by 5% or more (trees, grass)
+    brown_fraction -> pixels w/ red >= green > blue by 8% or more (soil, muddy water, some roofs)
+    brightness     -> mean gray level, 0-1
+    edge_density   -> pixels where the sobel gradient of the gray image is over 0.25 (texture, clutter)
     """
     out = {k: np.zeros(len(X)) for k in FEATURES}
     for i, img in enumerate(X):
@@ -63,7 +65,8 @@ def summary_table(y, scores):
     rows = []
     for m, s in scores.items():
         for kind, c in (("false_positive", 0), ("false_negative", 1)):
-            wrong_class_prob = s if c == 0 else 1 - s  # probability given to the wrong class
+            # probability given to the wrong class
+            wrong_class_prob = s if c == 0 else 1 - s
             err = (y == c) & ((s >= 0.5) == (c == 0))
             conf = err & (wrong_class_prob >= CONFIDENT)
             rows.append({"model": m, "error_type": kind, "class_size": int((y == c).sum()), "errors": int(err.sum()),
@@ -73,8 +76,8 @@ def summary_table(y, scores):
 
 
 def overlap_table(y, errors):
-    """Shared errors per pair (and all models), next to the count expected if
-    models failed independently of each other within the class."""
+    """shared errors per pair (and all models together), next to the count we'd
+    expect if the models failed independantly of each other within the class"""
     rows = []
     groups = list(combinations(errors, 2)) + ([tuple(errors)] if len(errors) > 2 else [])
     for group in groups:
@@ -89,7 +92,7 @@ def overlap_table(y, errors):
 
 
 def contact_sheet(X, y, scores, kind, paths, out):
-    """Each row: the mistakes one model was most sure about. Returns the files shown."""
+    """each row -> the mistakes one model was most sure about / returns the files shown"""
     c = 0 if kind == "fp" else 1
     rows = []
     fig, axes = plt.subplots(len(scores), N_SHOW, figsize=(6.5, 1.28 * len(scores) + 0.05), squeeze=False)
@@ -99,7 +102,8 @@ def contact_sheet(X, y, scores, kind, paths, out):
         for k, ax in enumerate(axes[r]):
             ax.set(xticks=[], yticks=[])
             ax.grid(False)
-            if k >= len(order):  # fewer errors than panels
+            # less errors than panels
+            if k >= len(order):
                 ax.axis("off")
                 continue
             i = order[k]
@@ -118,14 +122,15 @@ def contact_sheet(X, y, scores, kind, paths, out):
 
 
 def correlates_table(y, errors, measures):
-    """Error rate per quartile. Quartiles are cut inside each class, so that
-    every bin holds a quarter of that class; the cut points are in the table."""
+    """error rate per quartile / quartiles are cut inside each class so every
+    bin holds a quarter of that class, cut points are in the table"""
     rows = []
     for c in (1, 0):
         for f in FEATURES:
             v = measures[f].to_numpy()[y == c]
             edges = np.quantile(v, [0, 0.25, 0.5, 0.75, 1])
-            q = np.searchsorted(edges[1:4], v, side="left")  # 0..3
+            # 0..3
+            q = np.searchsorted(edges[1:4], v, side="left")
             for m, e in errors.items():
                 for k in range(4):
                     ek = e[y == c][q == k]

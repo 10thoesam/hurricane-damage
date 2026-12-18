@@ -1,6 +1,6 @@
-"""Neural networks for the damage / no-damage task.
+"""neural nets for damage vs no damage
 
-Both models return ONE logit per image; sigmoid(logit) = P(damage).
+both models spit out ONE logit per image -> sigmoid(logit) = P(damage)
 """
 import torch
 from torch import nn
@@ -8,12 +8,12 @@ from torchvision.models import ResNet18_Weights, resnet18
 
 
 class SmallCNN(nn.Module):
-    """Compact CNN trained from scratch.
+    """small cnn trained from scratch
 
-    Four blocks of [3x3 conv -> batch norm -> ReLU -> 2x2 max pool]. The number of
-    filters doubles in every block (f, 2f, 4f, 8f) while the image side halves
-    (128 -> 64 -> 32 -> 16 -> 8). Global average pooling then gives 8f features,
-    which go through dropout and one linear layer.
+    4 blocks of [3x3 conv -> batch norm -> relu -> 2x2 max pool] / filters double
+    every block (f, 2f, 4f, 8f) while the image side halves
+    (128 -> 64 -> 32 -> 16 -> 8) / then global avg pooling gives 8f features
+    which go thru dropout and one linear layer
     """
 
     def __init__(self, filters=32, dropout=0.3, n_blocks=4):
@@ -33,12 +33,13 @@ class SmallCNN(nn.Module):
         self.head = nn.Linear(c_in, 1)
 
     def forward(self, x):
-        x = self.features(x).mean(dim=(2, 3))  # global average pooling
+        # global avg pooling
+        x = self.features(x).mean(dim=(2, 3))
         return self.head(self.dropout(x)).squeeze(1)
 
 
 class ResNet18Binary(nn.Module):
-    """ResNet18 with ImageNet weights and a new 1-logit head. All layers are trainable."""
+    """resnet18 w/ imagenet weights and a new 1 logit head / every layer is trainable"""
 
     def __init__(self, pretrained=True):
         super().__init__()
@@ -54,7 +55,7 @@ def count_params(model):
 
 
 def get_device():
-    """Apple GPU if available, else NVIDIA GPU, else CPU."""
+    """apple gpu if we have it, else nvidia gpu, else cpu"""
     if torch.backends.mps.is_available():
         return torch.device("mps")
     return torch.device("cuda" if torch.cuda.is_available() else "cpu")

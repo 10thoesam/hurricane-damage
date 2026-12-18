@@ -1,6 +1,6 @@
-"""Write the report's LaTeX tables straight from the CSV files in results/.
+"""writes the report's latex tables straight from the csvs in results/
 
-Run after evaluate.py:  python src/make_tables.py
+run after evaluate.py ->  python src/make_tables.py
 """
 import json
 
@@ -21,10 +21,11 @@ def write(name, columns, header, rows):
 
 
 def f3(x):
-    return "$>$0.999" if 0.9995 <= x < 1 else f"{x:.3f}"  # never round up to a perfect score
+    # never round up to a perfect score
+    return "$>$0.999" if 0.9995 <= x < 1 else f"{x:.3f}"
 
 
-# 1. Test performance at threshold 0.5
+# 1. test performance at threshold 0.5
 metrics = pd.read_csv(RESULTS_DIR / "metrics.csv").set_index(["model", "subset"])
 rows = []
 for m, label in NAMES.items():
@@ -38,7 +39,7 @@ write("main", "llccccccc",
       "& & & & \\multicolumn{2}{c}{Damage} & \\multicolumn{2}{c}{No damage} & \\\\\n"
       "Model & Test set & Acc. & Macro-F1 [95\\% CI] & Prec. & Rec. & Prec. & Rec. & AUC", rows)
 
-# 2. Decomposition of the macro-F1 drop
+# 2. how the macro f1 drop breaks down
 d = pd.read_csv(RESULTS_DIR / "metrics_decomposition.csv")
 d = d[d.metric.str.contains("macro")].set_index(["model", "name"])
 rows = []
@@ -50,7 +51,7 @@ for m, label in NAMES.items():
     rows.append(cells)
 write("decomposition", "lcccc", "Model & Total drop & Duplicated images & Different images & Class ratio", rows)
 
-# 3. Mitigations on the imbalanced test set
+# 3. mitigations on the imbalanced test set
 t = pd.read_csv(RESULTS_DIR / "threshold.csv")
 t = t[t.subset == "test_imb_published"].set_index(["model", "strategy"])
 rows = []
@@ -63,13 +64,20 @@ for m, label in NAMES.items():
 write("mitigation", "lccccc",
       "Model & Threshold 0.5 & Class weights & Tuned & Cutoff & Gain from tuning [95\\% CI]", rows)
 
-# 4. Cross-validation
+# 4. cross validation
 best = json.loads((RESULTS_DIR / "classical_best.json").read_text())["models"]
 deep = json.loads((RESULTS_DIR / "deep_best.json").read_text())
 p, c = {m: best[m]["params"] for m in best}, deep["cnn_config"]
+
+
+def pca_text(params):
+    """what pca setting cv actually picked, used to be hardcoded as no PCA"""
+    return "no PCA" if params.get("pca") is None else f"PCA to {params['pca']}"
+
+
 rows = [
-    [NAMES["logreg"], "$C$ ($10^{-4}$ to $1$), PCA", f"$C={p['logreg']['C']}$, no PCA"],
-    [NAMES["svm"], "$C$, $\\gamma$, PCA", f"$C={p['svm']['C']:.0f}$, $\\gamma={p['svm']['gamma']}$, no PCA"],
+    [NAMES["logreg"], "$C$ ($10^{-4}$ to $1$), PCA", f"$C={p['logreg']['C']}$, {pca_text(p['logreg'])}"],
+    [NAMES["svm"], "$C$, $\\gamma$, PCA", f"$C={p['svm']['C']:.0f}$, $\\gamma={p['svm']['gamma']}$, {pca_text(p['svm'])}"],
     [NAMES["rf"], "trees, maximum depth", f"{p['rf']['n_estimators']} trees, depth {p['rf']['max_depth']}"],
     [NAMES["cnn"], "learning rate, filters, dropout", f"lr {c['lr']}, {c['filters']} filters, dropout {c['dropout']}"],
 ]

@@ -1,21 +1,22 @@
-"""Logistic regression, RBF SVM and random forest on HOG + colour histograms.
+"""logistic regression, rbf svm and random forest on HOG + color histograms
 
-Run:  python src/train_classical.py
+run ->  python src/train_classical.py
 
-Steps
- 1. Grid search with 5-fold CV on the training set, grouped by building
+steps
+ 1. grid search w/ 5 fold cv on train, grouped by building
     -> results/classical_cv.csv, figures/cv_classical.png
- 2. Feature ablation (HOG / colour / both) at the best settings, CV only
+ 2. feature ablation (HOG / color / both) at the best settings, cv only
     -> results/classical_ablation.csv
- 3. Refit the best settings on the whole training set and save P(damage)
-    for val, test_bal, test_imb -> results/preds/{logreg,svm,rf}.npz
- 4. Same again with class weights for a deployment prior of 8:1 damage to
-    no-damage -> results/preds/{logreg,svm,rf}_weighted.npz
-    Summary of 1, 3 and 4 -> results/classical_best.json
+ 3. refit best settings on all of train and save P(damage) for val,
+    test_bal, test_imb -> results/preds/{logreg,svm,rf}.npz
+ 4. same thing again but w/ class weights for a deployment prior of 8:1
+    damage to no damage -> results/preds/{logreg,svm,rf}_weighted.npz
+    summary of 1, 3 and 4 -> results/classical_best.json
 
-Model selection uses training folds only. Val and test images are only scored.
+model selection only ever uses training folds / val and test just get scored
 """
 import json
+import os
 import time
 from itertools import product
 
@@ -38,11 +39,12 @@ from sklearn.svm import SVC
 import data
 from features import FEATURE_SETS, load_features
 
-N_JOBS = 9
+# parallel workers -> all cores by default, set the N_JOBS env var to use less
+N_JOBS = int(os.environ.get("N_JOBS", os.cpu_count() or 1))
 CHECKPOINT_DIR = data.ROOT / "checkpoints"
 EVAL_SPLITS = ("val", "test_bal", "test_imb")
 
-# "pca" is the number of principal components kept (None = no PCA).
+# "pca" = how many principal components we keep (None = no pca)
 GRIDS = {
     "logreg": {"pca": [None, 400],
                "C": [1e-4, 3e-4, 1e-3, 3e-3, 1e-2, 3e-2, 1e-1, 1.0]},
@@ -53,16 +55,16 @@ GRIDS = {
            "n_estimators": [100, 300, 600, 1000, 1500]},
 }
 
-# Deployment prior damage:no_damage = 8:1. The training set is 1:1, so the
-# weight of a class is (deployment share) / (training share): 16/9 and 2/9.
-# The average weight is 1, so C keeps the meaning it had during tuning.
+# deployment prior damage:no_damage = 8:1 but train is 1:1, so a class weight is
+# (deployment share) / (training share) -> 16/9 and 2/9
+# avg weight is 1 so C still means the same thing it did during tuning
 DEPLOY_WEIGHT = {0: 2 / 9, 1: 16 / 9}
 
 
-# ---------------------------------------------------------------- models
+# models
 
 def make_preprocessor(pca):
-    """Standardise, then optionally PCA. Always fitted on training folds only."""
+    """standardize then maybe pca / always fit on training folds only"""
     steps = [("scale", StandardScaler())]
     if pca is not None:
         steps.append(("pca", PCA(n_components=pca, random_state=data.SEED)))
@@ -71,7 +73,7 @@ def make_preprocessor(pca):
 
 def make_classifier(model, params, class_weight=None, n_jobs=1):
     if model == "logreg":
-        # scikit-learn 1.10 renamed the penalty: alpha = 1/C is the same model.
+        # sklearn 1.10 renamed the penalty -> alpha = 1/C is the same model
         return LogisticRegression(alpha=1 / params["C"], max_iter=5000, class_weight=class_weight)
     if model == "svm":
         return SVC(C=params["C"], gamma=params["gamma"], class_weight=class_weight, cache_size=500)
@@ -80,21 +82,21 @@ def make_classifier(model, params, class_weight=None, n_jobs=1):
 
 
 def make_pipeline(model, params, class_weight=None, n_jobs=1):
-    """Preprocessing + classifier. Trees do not need scaling or PCA, so RF has neither."""
+    """preprocessing + classifier / trees dont need scaling or pca so rf gets neither"""
     classifier = make_classifier(model, params, class_weight, n_jobs)
     if model == "rf":
         return classifier
     return Pipeline([("prep", make_preprocessor(params["pca"])), ("clf", classifier)])
 
 
-# ---------------------------------------------------------------- grid search
+# grid search
 
 def score(y_true, y_pred):
     return f1_score(y_true, y_pred, average="macro"), accuracy_score(y_true, y_pred)
 
 
 def fit_and_score(model, params, A, y_a, B, y_b):
-    """One grid point on one fold. Returns a list with one result row."""
+    """one grid point on one fold -> list w/ one result row"""
     start = time.time()
     clf = make_classifier(model, params).fit(A, y_a)
     seconds = time.time() - start
@@ -102,10 +104,10 @@ def fit_and_score(model, params, A, y_a, B, y_b):
 
 
 def fit_and_score_forest(depth, sizes, A, y_a, B, y_b):
-    """One depth on one fold, for all forest sizes.
+    """one depth on one fold, for every forest size
 
-    warm_start adds trees to the existing forest, so the 300-tree forest is the
-    100-tree forest plus 200 more. Same result as separate fits, less work.
+    warm_start just adds trees to the forest we already have so the 300 tree
+    forest is the 100 tree one plus 200 more / same result as seperate fits, less work
     """
     forest = RandomForestClassifier(max_depth=depth, warm_start=True, random_state=data.SEED, n_jobs=1)
     rows, seconds = [], 0.0
@@ -118,11 +120,11 @@ def fit_and_score_forest(depth, sizes, A, y_a, B, y_b):
 
 
 def grid_search(model, X, y, folds):
-    """Cross-validate the whole grid. Returns one row per configuration.
+    """cross validate the whole grid -> one row per config
 
-    For LR and SVM the scaler and PCA are fitted once per training fold and
-    shared by all (C, gamma) values: same result as refitting them each time.
-    fit_seconds is the mean classifier fit time per fold, on one core.
+    for lr and svm the scaler + pca get fit once per training fold and shared
+    across all the (C, gamma) values, same result as refitting each time
+    fit_seconds = mean classifier fit time per fold on one core
     """
     grid, results = GRIDS[model], []
     for train, valid in folds:
@@ -151,22 +153,22 @@ def grid_search(model, X, y, folds):
 
 
 def best_params(table, model):
-    """Highest mean macro-F1; on a tie the first (smaller) setting in the grid."""
+    """highest mean macro f1 / if theres a tie the first (smaller) setting in the grid wins"""
     rows = table[table["model"] == model]
     row = rows.loc[rows["mean_f1"].idxmax()]
     return json.loads(row["params"]), row
 
 
 def edges_hit(model, params):
-    """Hyperparameters whose best value is the smallest or largest one tried.
+    """hyperparams where the best value is the smallest or biggest one we tried
 
-    None (no depth limit / no PCA) is the natural end of its range, not an edge.
+    None (no depth limit / no pca) is just the natural end of its range, not an edge
     """
     return [k for k, v in params.items()
             if v is not None and (v == GRIDS[model][k][0] or v == GRIDS[model][k][-1])]
 
 
-# ---------------------------------------------------------------- ablation
+# ablation
 
 def ablate_fold(model, params, X, y, train, valid):
     pipe = make_pipeline(model, params).fit(X[train], y[train])
@@ -174,7 +176,7 @@ def ablate_fold(model, params, X, y, train, valid):
 
 
 def ablation(X, y, folds, best):
-    """CV scores of the best settings with HOG only, colour only, and both."""
+    """cv scores of the best settings w/ HOG only, color only, and both"""
     n_all = X.shape[1]
     jobs = []
     for model, params in best.items():
@@ -182,11 +184,12 @@ def ablation(X, y, folds, best):
             X_set = X[:, columns]
             p = dict(params)
             if p.get("pca") is not None and p["pca"] >= X_set.shape[1]:
-                p["pca"] = None  # fewer features than components: PCA is pointless
+                # less features than components so pca is pointless
+                p["pca"] = None
             variants = [(p, "")]
             if model == "svm" and name != "both":
-                # Squared distances grow with the number of features, so the same gamma
-                # means a wider kernel on fewer features. Also try gamma rescaled for that.
+                # squared distances grow w/ the number of features so the same gamma
+                # means a wider kernel on fewer features / so also try gamma rescaled for that
                 variants = [(p, "same gamma"),
                             ({**p, "gamma": p["gamma"] * n_all / X_set.shape[1]}, "gamma rescaled by dimension")]
             jobs += [(model, name, X_set, q, note) for q, note in variants]
@@ -200,35 +203,35 @@ def ablation(X, y, folds, best):
     return pd.DataFrame(rows)
 
 
-# ---------------------------------------------------------------- final models
+# final models
 
 def svm_decision_fold(params, class_weight, X, y, train, valid):
     return make_pipeline("svm", params, class_weight).fit(X[train], y[train]).decision_function(X[valid])
 
 
 def svm_sigmoid_slope(params, class_weight, X, y, folds):
-    """Slope a of P(damage) = 1 / (1 + exp(-a * f)), where f is the SVM decision value.
+    """slope a of P(damage) = 1 / (1 + exp(-a * f)) where f is the svm decision value
 
-    f comes from the same building-grouped folds (each image scored by an SVM
-    that never saw its building), so no val or test data is used.
+    f comes from the same building grouped folds (each image is scored by an svm
+    that never saw its building) so no val or test data gets used
 
-    Ordinary Platt scaling also fits an intercept. On the balanced training
-    folds that would move the 0.5 point and cancel the class weights of the
-    weighted SVM. Here the intercept is fixed at 0, so P >= 0.5 exactly when
-    f >= 0: thresholding at 0.5 always gives the SVM's own decision.
+    normal platt scaling also fits an intercept but on the balanced training
+    folds that would move the 0.5 point and cancel out the class weights of the
+    weighted svm / here intercept is stuck at 0 so P >= 0.5 exactly when
+    f >= 0, so thresholding at 0.5 always gives the svm's own decision
     """
     values = Parallel(n_jobs=N_JOBS)(
         delayed(svm_decision_fold)(params, class_weight, X, y, tr, va) for tr, va in folds)
     f = np.empty(len(y))
     for (_, valid), v in zip(folds, values):
         f[valid] = v
-    # Nearly unregularised logistic regression on the single feature f.
+    # basically unregularized logistic regression on just f
     sigmoid = LogisticRegression(alpha=1e-6, fit_intercept=False, class_weight=class_weight)
     return float(sigmoid.fit(f.reshape(-1, 1), y).coef_[0, 0])
 
 
 def refit_and_save(name, model, params, class_weight, X, y, folds, evaluation):
-    """Train on the full training set, save P(damage) for each evaluation split."""
+    """train on all of train, save P(damage) for each eval split"""
     start = time.time()
     pipe = make_pipeline(model, params, class_weight, n_jobs=N_JOBS).fit(X, y)
     info = {"train_seconds": round(time.time() - start, 2)}
@@ -244,8 +247,8 @@ def refit_and_save(name, model, params, class_weight, X, y, folds, evaluation):
             scores[split] = 1 / (1 + np.exp(-slope * pipe.decision_function(X_eval)))
         else:
             scores[split] = pipe.predict_proba(X_eval)[:, 1]
-        # Saved scores cut at 0.5 must reproduce the model's own predictions
-        # (exact 0.5 ties, possible for a forest, are the only exception).
+        # saved scores cut at 0.5 have to match the model's own predictions
+        # (exact 0.5 ties which can happen w/ a forest are the only exception)
         differs = (scores[split] >= 0.5) != pipe.predict(X_eval)
         assert not np.any(differs & (scores[split] != 0.5)), (name, split)
     data.save_predictions(name, scores)
@@ -253,10 +256,10 @@ def refit_and_save(name, model, params, class_weight, X, y, folds, evaluation):
     return info
 
 
-# ---------------------------------------------------------------- figure
+# figure
 
 def plot_cv(table, best):
-    """Three panels: LR vs C, SVM over C x gamma, RF vs depth."""
+    """3 panels -> lr vs C, svm over C x gamma, rf vs depth"""
     ink, muted, grid_gray = "#191919", "#666666", "#e4e4e4"
     plt.rcParams.update({"font.size": 7.5, "axes.titlesize": 8, "axes.labelsize": 7.5, "xtick.labelsize": 7,
                          "ytick.labelsize": 7, "legend.fontsize": 6.5, "axes.edgecolor": muted,
@@ -266,7 +269,7 @@ def plot_cv(table, best):
     fig, (ax_lr, ax_svm, ax_rf) = plt.subplots(1, 3, figsize=(6.5, 2.7), layout="constrained",
                                                width_ratios=[1, 1.25, 1])
 
-    # Logistic regression: mean +/- 1 standard deviation over folds.
+    # logistic regression -> mean +/- 1 std over folds
     lr = table[table["model"] == "logreg"]
     for pca, color, marker in ((None, "#257de0", "o"), (400, "#f47230", "s")):
         rows = lr[lr["pca"].isna()] if pca is None else lr[lr["pca"] == pca]
@@ -276,14 +279,14 @@ def plot_cv(table, best):
     ax_lr.set(xscale="log", xlabel="C", ylabel="CV macro-F1", title="Logistic regression")
     ax_lr.legend(frameon=False, loc="lower right")
 
-    # SVM: heatmap at the best PCA setting.
+    # svm -> heatmap at the best pca setting
     svm, pca = table[table["model"] == "svm"], best["svm"]["pca"]
     svm = svm[svm["pca"].isna()] if pca is None else svm[svm["pca"] == pca]
     Cs, gammas = GRIDS["svm"]["C"], GRIDS["svm"]["gamma"]
     Z = np.array([[svm[(svm["C"] == c) & (svm["gamma"] == g)]["mean_f1"].item() for g in gammas] for c in Cs])
     blues = LinearSegmentedColormap.from_list("blues", ["#cce3fd", "#84b9f3", "#338ced", "#1b64be", "#0e3d7e"])
-    # Colours start at 0.85 (lower cells share the lightest one); otherwise the few
-    # very poor settings would make all the good ones look the same.
+    # colors start at 0.85 (anything lower shares the lightest one), otherwise the few
+    # really bad settings make all the good ones look the same
     low = max(Z.min(), 0.85)
     ax_svm.pcolormesh(Z, cmap=blues, vmin=low, vmax=Z.max(), edgecolors="white", linewidth=1)
     middle = (low + Z.max()) / 2
@@ -298,7 +301,7 @@ def plot_cv(table, best):
     ax_svm.tick_params(length=0)
     ax_svm.set(xlabel="gamma", ylabel="C", title="RBF SVM, " + ("no PCA" if pca is None else f"PCA to {pca}"))
 
-    # Random forest: one line per forest size (darker = more trees).
+    # random forest -> one line per forest size (darker = more trees)
     rf, depths = table[table["model"] == "rf"], GRIDS["rf"]["max_depth"]
     shades = ["#84b9f3", "#519ced", "#257de0", "#1757ac", "#0e3d7e"]
     for n, color, marker in zip(GRIDS["rf"]["n_estimators"], shades, "osD^v"):
@@ -319,7 +322,7 @@ def plot_cv(table, best):
     plt.close(fig)
 
 
-# ---------------------------------------------------------------- main
+# main
 
 def main():
     start = time.time()

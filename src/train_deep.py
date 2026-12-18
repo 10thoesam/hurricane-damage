@@ -1,19 +1,19 @@
-"""Train the deep models. Usage:
+"""train the deep models, usage:
 
-    python src/train_deep.py cv       5-fold CV over learning rate, filters, dropout
-    python src/train_deep.py final    final CNN (3 seeds) + class-weighted CNN
-    python src/train_deep.py resnet   fine-tune an ImageNet ResNet18
-    python src/train_deep.py all      everything above, in order
+    python src/train_deep.py cv       5 fold cv over learning rate, filters, dropout
+    python src/train_deep.py final    final cnn (3 seeds) + class weighted cnn
+    python src/train_deep.py resnet   fine tune an imagenet resnet18
+    python src/train_deep.py all      everything above in order
 
-How each data split is used:
-    train     CV, and fitting the final models
-    val       early stopping / checkpoint choice, and the ResNet18 learning rate
-    test_*    only scored once by the finished models; never used for a choice
+how each split gets used:
+    train     cv, and fitting the final models
+    val       early stopping / picking the checkpoint, and the resnet18 learning rate
+    test_*    only scored once by the finished models, never used to pick anything
 
-CV results are stored after every configuration, so an interrupted run resumes.
-Delete results/deep_cv.csv and results/deep_cv_folds.csv to redo the CV (needed if CV_EPOCHS or the model changes).
-Everything is seeded, but GPU arithmetic is not bit-for-bit deterministic, so a
-re-run can differ slightly.
+cv results get saved after every config so if a run gets cut off it picks back up
+delete results/deep_cv.csv and results/deep_cv_folds.csv to redo cv (need to if CV_EPOCHS or the model changes)
+everything is seeded but gpu math isnt bit for bit deterministic so a rerun
+can come out slightly diffrent
 """
 import argparse
 import itertools
@@ -36,17 +36,22 @@ DEVICE = get_device()
 BATCH_SIZE = 64
 WEIGHT_DECAY = 1e-4
 
-# --- CNN grid search ---
+# cnn grid search
 GRID = {"lr": [3e-4, 1e-3, 3e-3], "filters": [16, 32], "dropout": [0.2, 0.5]}
-CV_EPOCHS = 10           # fixed length; the last epoch is scored (no peeking at the fold)
+# fixed length, last epoch gets scored (no peeking at the fold)
+CV_EPOCHS = 10
 
-# --- final CNN ---
-FINAL_EPOCHS = 30        # upper limit
-FINAL_PATIENCE = 8       # stop after this many epochs without a lower val loss
-SEEDS = [0, 1, 2]        # seed 0 is the reported "cnn", fixed before seeing any result
-POS_WEIGHT = 8.0         # assumed deployment prior, damage : no_damage = 8 : 1
+# final cnn
+# upper limit
+FINAL_EPOCHS = 30
+# stop after this many epochs w/o a lower val loss
+FINAL_PATIENCE = 8
+# seed 0 is the reported "cnn", locked in before we saw any results
+SEEDS = [0, 1, 2]
+# assumed deployment prior, damage : no_damage = 8 : 1
+POS_WEIGHT = 8.0
 
-# --- ResNet18 ---
+# resnet18
 RESNET_LRS = [3e-5, 1e-4, 3e-4]
 RESNET_EPOCHS = 10
 RESNET_PATIENCE = 3
@@ -60,17 +65,17 @@ CKPT_DIR = data.ROOT / "checkpoints"
 CKPT_DIR.mkdir(exist_ok=True)
 
 
-# ---------------------------------------------------------------- data helpers
+# data helpers
 
 def to_device(X):
-    """uint8 numpy [N, H, W, 3] -> uint8 tensor [N, 3, H, W] on the GPU."""
+    """uint8 numpy [N, H, W, 3] -> uint8 tensor [N, 3, H, W] on the gpu"""
     return torch.from_numpy(X).permute(0, 3, 1, 2).contiguous().to(DEVICE)
 
 
 def channel_stats(X):
-    """Per-channel mean and std of uint8 images, on the [0, 1] scale."""
+    """per channel mean and std of uint8 images on the [0, 1] scale"""
     pixels = X.reshape(-1, 3)
-    # Counting the 256 possible values is exact and much faster than float conversion.
+    # counting the 256 possible values is exact and way faster than converting to float
     counts = np.stack([np.bincount(pixels[:, c], minlength=256) for c in range(3)])
     values = np.arange(256) / 255.0
     mean = (counts * values).sum(1) / counts.sum(1)
@@ -79,36 +84,37 @@ def channel_stats(X):
 
 
 def normalize(batch, mean, std):
-    """uint8 batch -> float batch scaled to [0, 1], then standardized per channel."""
+    """uint8 batch -> float batch scaled to [0, 1] then standardized per channel"""
     mean = torch.tensor(mean, device=DEVICE, dtype=torch.float32).view(1, 3, 1, 1)
     std = torch.tensor(std, device=DEVICE, dtype=torch.float32).view(1, 3, 1, 1)
     return (batch.float() / 255.0 - mean) / std
 
 
 def augment(x):
-    """Random flips and 90-degree rotations, drawn independently for every image.
+    """random flips and 90 degree rotations, drawn on there own for every image
 
-    A horizontal flip, a vertical flip and a transpose, each with probability 1/2,
-    produce all 8 combinations of flips and 90-degree rotations equally often.
+    horizontal flip, vertical flip and a transpose each w/ prob 1/2 gives all
+    8 combos of flips and 90 degree rotations equally often
     """
     def coin():
         return (torch.rand(len(x), device=DEVICE) < 0.5).view(-1, 1, 1, 1)
 
     x = torch.where(coin(), x.flip(3), x)
     x = torch.where(coin(), x.flip(2), x)
-    # .contiguous() restores the normal memory order; without it training is ~3x slower on MPS.
+    # .contiguous() puts memory back in normal order, w/o it training is ~3x slower on mps
     return torch.where(coin(), x.transpose(2, 3).contiguous(), x)
 
 
-# ------------------------------------------------------------ training helpers
+# training helpers
 
 def set_seed(seed):
     np.random.seed(seed)
-    torch.manual_seed(seed)  # also seeds the GPU
+    # this seeds the gpu too
+    torch.manual_seed(seed)
 
 
 def train_epoch(model, X, y, idx, optimizer, scheduler, loss_fn, mean, std):
-    """One pass over the rows idx of X. Returns (mean loss, accuracy) on augmented batches."""
+    """one pass over rows idx of X -> (mean loss, accuracy) on the augmented batches"""
     model.train()
     order = idx[torch.randperm(len(idx))].to(DEVICE)
     total_loss = torch.zeros((), device=DEVICE)
@@ -128,7 +134,7 @@ def train_epoch(model, X, y, idx, optimizer, scheduler, loss_fn, mean, std):
 
 @torch.no_grad()
 def predict_logits(model, X, mean, std, idx=None):
-    """Logits without augmentation, as a CPU tensor."""
+    """logits w/o augmentation, as a cpu tensor"""
     model.eval()
     idx = torch.arange(len(X)) if idx is None else idx
     out = [model(normalize(X[b], mean, std)) for b in idx.to(DEVICE).split(256)]
@@ -136,7 +142,7 @@ def predict_logits(model, X, mean, std, idx=None):
 
 
 def make_optimizer(model, lr, steps):
-    """AdamW with a cosine decay of the learning rate from lr to 0 over all steps."""
+    """adamw w/ cosine decay of the lr from lr down to 0 over all steps"""
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=WEIGHT_DECAY)
     return opt, torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=steps)
 
@@ -146,10 +152,10 @@ def steps_for(n, epochs):
 
 
 def fit_with_val(run, model, lr, max_epochs, patience, train, val, mean, std, pos_weight=1.0):
-    """Train on the full train split and keep the epoch with the lowest val loss.
+    """train on all of train and keep the epoch w/ the lowest val loss
 
-    The val loss uses the same class weight as the training loss.
-    Returns (model with the best weights, summary dict); logs to deep_history.csv.
+    val loss uses the same class weight as the training loss
+    returns (model w/ best weights, summary dict) and logs to deep_history.csv
     """
     (Xtr, ytr), (Xva, yva) = train, val
     n_params = count_params(model)
@@ -177,6 +183,9 @@ def fit_with_val(run, model, lr, max_epochs, patience, train, val, mean, std, po
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
         elif epoch - best_epoch >= patience:
             break
+    # val loss was NaN every epoch so nothing ever got saved, fail w/ a clear message instead of a weird crash
+    if best_state is None:
+        raise RuntimeError(f"[{run}] validation loss never improved (NaN?), try a lower learning rate")
     model.load_state_dict(best_state)
     best = rows[best_epoch - 1]
     save_history(run, rows)
@@ -188,7 +197,7 @@ def fit_with_val(run, model, lr, max_epochs, patience, train, val, mean, std, po
 
 
 def save_history(run, rows):
-    """Write the rows of one run, replacing rows from an earlier execution of that run."""
+    """write the rows for one run, replacing any rows left over from an earlier run of it"""
     new = pd.DataFrame(rows)
     if HISTORY_CSV.exists():
         old = pd.read_csv(HISTORY_CSV)
@@ -197,14 +206,14 @@ def save_history(run, rows):
 
 
 def update_best(**entries):
-    """Merge entries into deep_best.json."""
+    """merge entries into deep_best.json"""
     best = json.loads(BEST_JSON.read_text()) if BEST_JSON.exists() else {}
     best.update(entries)
     BEST_JSON.write_text(json.dumps(best, indent=2))
 
 
 def save_scores(name, model, mean, std, splits):
-    """Save the checkpoint and P(damage) for val, test_bal and test_imb."""
+    """save the checkpoint + P(damage) for val, test_bal and test_imb"""
     torch.save({"state_dict": model.state_dict(), "mean": mean, "std": std}, CKPT_DIR / f"{name}.pt")
     data.save_predictions(name, {s: torch.sigmoid(predict_logits(model, X, mean, std).double()).numpy()
                                  for s, X in splits.items()})
@@ -219,14 +228,15 @@ def load_eval_splits():
     return {s: to_device(data.load_images(s)[0]) for s in ("val", "test_bal", "test_imb")}
 
 
-# ----------------------------------------------------------------- subcommands
+# subcommands
 
 def run_cv():
-    """Grid search with 5 folds grouped by building; scores at threshold 0.5."""
+    """grid search w/ 5 folds grouped by building, scored at threshold 0.5"""
     X_np, y_np = data.load_images("train")
     X, y = to_device(X_np), torch.tensor(y_np, dtype=torch.float32, device=DEVICE)
     folds = data.cv_splits()
-    stats = [channel_stats(X_np[tr]) for tr, _ in folds]  # from the training folds only
+    # stats only from the training folds
+    stats = [channel_stats(X_np[tr]) for tr, _ in folds]
     done = pd.read_csv(CV_CSV) if CV_CSV.exists() else pd.DataFrame()
 
     for lr, filters, dropout in itertools.product(GRID["lr"], GRID["filters"], GRID["dropout"]):
@@ -235,7 +245,8 @@ def run_cv():
             continue
         start, rows = time.time(), []
         for k, (tr, te) in enumerate(folds):
-            set_seed(data.SEED + k)  # same seed per fold for every config: a paired comparison
+            # same seed per fold for every config so its a paired comparison
+            set_seed(data.SEED + k)
             model = SmallCNN(filters, dropout).to(DEVICE)
             opt, sched = make_optimizer(model, lr, steps_for(len(tr), CV_EPOCHS))
             loss_fn = nn.BCEWithLogitsLoss()
@@ -265,13 +276,13 @@ def run_cv():
 
 
 def best_config():
-    """Configuration with the highest mean CV macro-F1."""
+    """config w/ the highest mean cv macro f1"""
     cv = pd.read_csv(CV_CSV)
     return cv.loc[cv.mean_f1.idxmax()]
 
 
 def run_final():
-    """Final CNN with the CV-selected configuration: 3 seeds, then the weighted version."""
+    """final cnn w/ the config cv picked -> 3 seeds, then the weighted version"""
     cfg = best_config()
     train, val = load_labeled("train"), load_labeled("val")
     mean, std = channel_stats(data.load_images("train")[0])
@@ -292,7 +303,7 @@ def run_final():
 
 
 def run_resnet():
-    """Fine-tune all layers of ResNet18. The learning rate is the one with the lowest val loss."""
+    """fine tune every layer of resnet18 / lr is whichever one gets the lowest val loss"""
     train, val = load_labeled("train"), load_labeled("val")
     trials, best_model, best = {}, None, None
     for lr in RESNET_LRS:
@@ -310,7 +321,7 @@ def run_resnet():
     plot_learning_curves()
 
 
-# --------------------------------------------------------------------- figures
+# figures
 
 INK, GRAY, GRID_COLOR = "#191919", "#666666", "#e4e4e4"
 BLUE, ORANGE = "#257de0", "#f47230"
@@ -325,7 +336,7 @@ def style_axes(ax):
 
 
 def plot_cv():
-    """Mean CV macro-F1 (+- 1 std over folds) against learning rate."""
+    """mean cv macro f1 (+- 1 std over folds) vs learning rate"""
     cv = pd.read_csv(CV_CSV)
     drops = sorted(cv.dropout.unique())
     fig, axes = plt.subplots(1, len(drops), figsize=(6.5, 2.9), sharey=True, layout="constrained")
@@ -348,7 +359,7 @@ def plot_cv():
 
 
 def plot_learning_curves():
-    """Loss and accuracy per epoch for the reported CNN and, once trained, ResNet18."""
+    """loss and accuracy per epoch for the reported cnn and resnet18 once its trained"""
     hist, best = pd.read_csv(HISTORY_CSV), json.loads(BEST_JSON.read_text())
     runs = []
     if "cnn_seed0" in best:

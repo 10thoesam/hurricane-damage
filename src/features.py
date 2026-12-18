@@ -1,18 +1,19 @@
-"""Hand-crafted features for the classical models: HOG + colour histograms.
+"""hand made features for the classical models -> HOG + color histograms
 
-HOG (shape and texture): greyscale image, 9 orientations, 16x16-pixel cells,
-2x2-cell blocks, L2-Hys normalisation. A 128x128 image has 8x8 cells, hence
-7x7 blocks x 4 cells x 9 orientations = 1764 values.
+HOG (shape + texture) -> grayscale image, 9 orientations, 16x16 pixel cells,
+2x2 cell blocks, L2-Hys norm / 128x128 image gives 8x8 cells so
+7x7 blocks x 4 cells x 9 orientations = 1764 values
 
-Colour: one 32-bin histogram per channel of RGB and of HSV (6 x 32 = 192
-values), each normalised to sum to 1. Flood water and debris change the overall
-colour of a scene, which HOG cannot see.
+color -> one 32 bin histogram per channel of RGB and HSV (6 x 32 = 192 values),
+each one normalized to sum to 1 / flood water and debris change the overall
+color of a scene and HOG cant see that
 
-Every image is processed on its own, so nothing is learned from the data here
-and extracting features before cross-validation causes no leakage.
+every image gets processed on its own so nothing is learned from the data here,
+so pulling features before cv doesnt leak anything
 
-Run directly to build the cache:  python src/features.py
+run directly to build the cache ->  python src/features.py
 """
+import os
 import time
 
 import numpy as np
@@ -22,14 +23,15 @@ from skimage.feature import hog
 
 import data
 
-N_JOBS = 9
+# parallel workers -> all cores by default, set the N_JOBS env var to use less
+N_JOBS = int(os.environ.get("N_JOBS", os.cpu_count() or 1))
 HOG_PARAMS = dict(orientations=9, pixels_per_cell=(16, 16),
                   cells_per_block=(2, 2), block_norm="L2-Hys")
 COLOR_BINS = 32
 HOG_DIM = 1764
 COLOR_DIM = 6 * COLOR_BINS
 
-# Columns of the feature matrix that belong to each feature set.
+# which columns of the feature matrix go with each feature set
 FEATURE_SETS = {
     "hog": slice(0, HOG_DIM),
     "color": slice(HOG_DIM, HOG_DIM + COLOR_DIM),
@@ -38,7 +40,7 @@ FEATURE_SETS = {
 
 
 def color_histogram(image):
-    """32-bin histograms of R, G, B, H, S, V, each summing to 1."""
+    """32 bin histograms of R, G, B, H, S, V, each sums to 1"""
     rgb = image / 255.0
     channels = np.concatenate([rgb, rgb2hsv(rgb)], axis=2).reshape(-1, 6)
     hists = [np.histogram(channels[:, c], bins=COLOR_BINS, range=(0, 1))[0] for c in range(6)]
@@ -46,13 +48,13 @@ def color_histogram(image):
 
 
 def extract_one(image):
-    """Feature vector of one uint8 RGB image: HOG first, then colour."""
+    """feature vector for one uint8 RGB image -> HOG first then color"""
     return np.concatenate([hog(rgb2gray(image), **HOG_PARAMS), color_histogram(image)]).astype(np.float32)
 
 
 def load_features(split):
-    """Return (features [N, 1956], labels). Cached in cache/ after first use."""
-    # The settings are part of the file name, so changing them rebuilds the cache.
+    """(features [N, 1956], labels) / cached in cache/ after first time"""
+    # settings are baked into the file name so changing them rebuilds the cache
     cache = data.CACHE_DIR / f"features_{split}_hog9x16x2_color{COLOR_BINS}.npy"
     images, y = data.load_images(split)
     if cache.exists():

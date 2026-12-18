@@ -1,20 +1,21 @@
-"""Score every saved model and explain why scores fall on the imbalanced test set.
+"""score every saved model and figure out why scores drop on the imbalanced test set
 
-Run:  .venv/bin/python src/evaluate.py
-Reads results/preds/*.npz (see data.save_predictions). Missing models are skipped.
-Writes results/metrics.csv, metrics_decomposition.csv, metrics_seeds.csv,
-threshold.csv and figures/confusion.png, roc.png, shift.png, threshold.png.
+run ->  .venv/bin/python src/evaluate.py
+reads results/preds/*.npz (see data.save_predictions), skips any model thats missing
+writes results/metrics.csv, metrics_decomposition.csv, metrics_seeds.csv,
+threshold.csv and figures/confusion.png, roc.png, shift.png, threshold.png
 
-Conventions
-  * score = P(damage); predict damage when score >= threshold (0.5 unless stated).
-  * Thresholds are chosen on validation data only, never on a test set.
-  * ASSUMPTION: 8 damaged per 1 undamaged building at deployment (the published
-    make-up of the imbalanced test set). Both mitigations rely on it.
-  * 95% intervals: bootstrap that resamples buildings, not images, because two
-    images of one building are not independent. They cover test-set sampling
-    only, not the randomness of training.
+how stuff works in here
+  * score = P(damage) / predict damage when score >= threshold (0.5 unless said otherwise)
+  * thresholds only ever get picked on val, never on a test set
+  * ASSUMPTION -> 8 damaged per 1 undamaged building at deployment (thats the
+    published make up of the imbalanced test set) / both mitigations depend on it
+  * 95% intervals -> bootstrap that resamples buildings not images, since two
+    images of the same building arent independent / they only cover test set
+    sampling, not training randomness
 """
 import argparse
+import json
 from pathlib import Path
 
 import matplotlib
@@ -29,12 +30,16 @@ import data
 from audit_data import lonlat, to_metres
 
 N_BOOT = 2000
-DAMAGE_RATIO = 8.0  # assumed damage : no_damage ratio at deployment
-TILE_M = 59.0       # width of a tile on the ground, measured in results/audit.json
+# assumed damage : no_damage ratio at deployment
+DAMAGE_RATIO = 8.0
+# how wide a tile is on the ground -> read from results/audit.json so it matches what audit_data.py measured
+# falls back to 59 m (what we measured) if the audit hasnt been run yet
+_AUDIT = data.RESULTS_DIR / "audit.json"
+TILE_M = json.loads(_AUDIT.read_text())["pixel_size_estimate"]["tile_width_m"] if _AUDIT.exists() else 59.0
 
 MODELS = ["logreg", "svm", "rf", "cnn", "resnet18"]
 NAMES = {"logreg": "Logistic regression", "svm": "SVM", "rf": "Random forest", "cnn": "CNN", "resnet18": "ResNet-18"}
-# Okabe-Ito colours; markers repeat the identity for colour-blind or grey-scale readers.
+# okabe-ito colors / markers repeat the identity for colorblind or grayscale readers
 COLORS = {"logreg": "#0072b2", "svm": "#e69f00", "rf": "#009e73", "cnn": "#cc79a7", "resnet18": "#d55e00"}
 MARKERS = {"logreg": "o", "svm": "s", "rf": "^", "cnn": "D", "resnet18": "v"}
 DASHES = {"logreg": "-", "svm": "--", "rf": "-.", "cnn": ":", "resnet18": (0, (5, 1, 1, 1, 1, 1))}
@@ -47,9 +52,9 @@ def set_style():
                          "savefig.dpi": 200})
 
 
-# ---------------------------------------------------------------- input / output
+# input / output
 def parse_dirs(description):
-    """Shared command line. Test predictions may never write into the project."""
+    """shared command line / test predictions are never allowed to write into the project"""
     ap = argparse.ArgumentParser(description=description)
     ap.add_argument("--preds-dir", type=Path, default=data.PREDS_DIR)
     ap.add_argument("--out-dir", type=Path, default=data.ROOT, help="results/ and figures/ are created inside it")
@@ -62,7 +67,7 @@ def parse_dirs(description):
 
 
 def load_preds(preds_dir):
-    """Return {model: {split: scores}} after checking labels against the dataset."""
+    """{model: {split: scores}} after checking the labels match the dataset"""
     preds = {}
     for f in sorted(Path(preds_dir).glob("*.npz")):
         z = np.load(f)
@@ -78,14 +83,14 @@ def load_preds(preds_dir):
     return preds
 
 
-# ----------------------------------------------------------------------- metrics
+# metrics
 def rates_to_metrics(sens, spec, ratio):
-    """All threshold metrics from per-class recall and the damage : no_damage ratio.
+    """every threshold metric from per class recall + the damage : no_damage ratio
 
-    sens = recall on damage, spec = recall on no_damage. Writing the confusion
+    sens = recall on damage, spec = recall on no_damage / writing the confusion
     matrix as shares makes the class ratio an explicit input, so the same model
-    can be scored at 50:50 (ratio 1) or 8:1 without touching its predictions.
-    Works on numbers and on arrays (one entry per bootstrap sample).
+    can get scored at 50:50 (ratio 1) or 8:1 w/o touching its predictions
+    works on plain numbers and on arrays (one entry per bootstrap sample)
     """
     tp, fn = sens * ratio, (1 - sens) * ratio
     tn, fp = spec, 1 - spec
@@ -101,12 +106,12 @@ def rates_to_metrics(sens, spec, ratio):
 
 
 class TestData:
-    """Labels, the subsets we report on, and shared bootstrap weights.
+    """labels, the subsets we report on, and shared bootstrap weights
 
-    Images of both test sets are stacked into one array of 11,000. A bootstrap
-    sample draws buildings from the pooled list, so a building (or identical
-    image) that is in both test sets is always drawn in both. Differences
-    between conditions and between models are therefore paired.
+    images from both test sets get stacked into one array of 11,000 / a bootstrap
+    sample draws buildings from the pooled list so a building (or identical
+    image) thats in both test sets always gets drawn in both / that makes
+    diffs between conditions and between models paired
     """
 
     def __init__(self):
@@ -131,20 +136,22 @@ class TestData:
             "test_bal_unseen_images": in_bal(unseen),
             "test_imb_published": imb,
             "test_imb_unseen_buildings": in_imb(data.unseen_building_mask("test_imb")),
-            "test_imb_no_tile_overlap": in_imb(dist > TILE_M * np.sqrt(2)),  # tiles cannot overlap beyond the diagonal
+            # tiles cant overlap past the diagonal
+            "test_imb_no_tile_overlap": in_imb(dist > TILE_M * np.sqrt(2)),
         }
         ids = np.concatenate([data.building_ids("test_bal"), data.building_ids("test_imb")])
         _, building = np.unique(ids, return_inverse=True)
         k = building.max() + 1
         rng = np.random.default_rng(data.SEED)
         draws = rng.multinomial(k, np.full(k, 1 / k), size=N_BOOT)
-        self.weights = draws[:, building].astype(np.float32)  # [N_BOOT, 11000]
+        # [N_BOOT, 11000]
+        self.weights = draws[:, building].astype(np.float32)
 
     def scores(self, pred):
         return np.concatenate([pred["test_bal"], pred["test_imb"]])
 
     def rates(self, correct, name):
-        """(sens, spec, natural ratio) for a subset: point values and bootstrap arrays."""
+        """(sens, spec, natural ratio) for a subset -> point values and bootstrap arrays"""
         m = self.masks[name]
         dam, nod = m & (self.y == 1), m & (self.y == 0)
         point = correct[dam].mean(), correct[nod].mean(), dam.sum() / nod.sum()
@@ -160,19 +167,19 @@ def ci(samples):
 
 
 def evaluate_at(td, scores, threshold, name, ratio=None):
-    """Metrics on one subset. ratio=None keeps the subset's own class ratio."""
+    """metrics on one subset / ratio=None keeps the subset's own class ratio"""
     correct = (scores >= threshold) == (td.y == 1)
     (s, p, r), (bs, bp, br) = td.rates(correct, name)
     return rates_to_metrics(s, p, ratio or r), rates_to_metrics(bs, bp, ratio or br)
 
 
-# ------------------------------------------------------------------------ tables
+# tables
 REPORTED = ["test_bal_published", "test_bal_unseen_images", "test_imb_published",
             "test_imb_unseen_buildings", "test_imb_no_tile_overlap"]
 
 
 def metrics_table(td, preds):
-    """results/metrics.csv: one row per model and subset at threshold 0.5."""
+    """results/metrics.csv -> one row per model and subset at threshold 0.5"""
     rows = []
     for model, pred in preds.items():
         s = td.scores(pred)
@@ -193,7 +200,7 @@ def metrics_table(td, preds):
     return pd.DataFrame(rows)
 
 
-# name -> (subset, damage : no_damage ratio it is reweighted to)
+# name -> (subset, damage : no_damage ratio it gets reweighted to)
 LEVELS = {
     "A_bal_published_50_50": ("test_bal_published", 1.0),
     "A_seen_bal_seen_images_50_50": ("test_bal_seen_images", 1.0),
@@ -202,7 +209,7 @@ LEVELS = {
     "D_imb_published_8_1": ("test_imb_published", 8.0),
     "E_imb_unseen_buildings_8_1": ("test_imb_unseen_buildings", 8.0),
 }
-# A - D = (A - B) + (B - C) + (C - D), exactly. Positive = performance lost.
+# A - D = (A - B) + (B - C) + (C - D) exactly / positive = performance lost
 EFFECTS = {
     "total_drop_A_minus_D": ("A_bal_published_50_50", "D_imb_published_8_1"),
     "leakage_A_minus_B": ("A_bal_published_50_50", "B_bal_unseen_images_50_50"),
@@ -214,7 +221,7 @@ EFFECTS = {
 
 
 def decomposition_table(td, preds):
-    """results/metrics_decomposition.csv: tidy levels and the steps between them."""
+    """results/metrics_decomposition.csv -> tidy levels and the steps between them"""
     rows = []
     for model, pred in preds.items():
         s = td.scores(pred)
@@ -229,7 +236,7 @@ def decomposition_table(td, preds):
 
 
 def seeds_table(metrics):
-    """Mean and sd over the CNN trained with different seeds (training randomness)."""
+    """mean and sd over the cnn trained w/ diffrent seeds (training randomness)"""
     d = metrics[metrics.model.str.match(r"cnn_seed\d+$")]
     if d.model.nunique() < 2:
         return None
@@ -241,10 +248,10 @@ def seeds_table(metrics):
 
 
 def tune_threshold(y, scores, ratio=DAMAGE_RATIO):
-    """Validation threshold that maximises macro-F1 after reweighting to `ratio`.
+    """val threshold that maxes macro f1 after reweighting to `ratio`
 
-    Candidates are midpoints between neighbouring distinct scores. If several
-    tie, the one in the middle of the tied list is used.
+    candidates are midpoints between neighbouring distinct scores / if a bunch
+    tie we take the one in the middle of the tied list
     """
     u = np.unique(scores)
     cand = np.concatenate([(u[:-1] + u[1:]) / 2, [0.5]])
@@ -259,20 +266,20 @@ def tune_threshold(y, scores, ratio=DAMAGE_RATIO):
 
 
 def prior_shift(scores, ratio=DAMAGE_RATIO):
-    """Bayes correction of P(damage) from 50:50 training data to the new ratio."""
+    """bayes correction of P(damage) from 50:50 training data to the new ratio"""
     return scores * ratio / (scores * ratio + (1 - scores))
 
 
 def threshold_table(td, preds):
-    """results/threshold.csv: mitigations compared with the same model at 0.5."""
+    """results/threshold.csv -> mitigations compared against the same model at 0.5"""
     y_val = data.list_split("val")[1]
     rows = []
     for model in MODELS:
         if model not in preds:
             continue
         tuned, _ = tune_threshold(y_val, preds[model]["val"])
+        # corrected score >= 0.5 is the same rule as raw score >= 1 / (1 + 8)
         plans = [("default_0.5", model, 0.5), ("tuned_on_val_8to1", model, tuned),
-                 # corrected score >= 0.5 is the same rule as raw score >= 1 / (1 + 8)
                  ("prior_shift_8to1", model, 1 / (1 + DAMAGE_RATIO))]
         w = f"{model}_weighted"
         if w in preds:
@@ -295,7 +302,7 @@ def threshold_table(td, preds):
     return pd.DataFrame(rows)
 
 
-# ----------------------------------------------------------------------- figures
+# figures
 def fig_confusion(metrics, out):
     models = [m for m in MODELS if m in set(metrics.model)]
     subsets = [("test_bal_published", "Balanced test\n(as published)"),
@@ -348,7 +355,7 @@ def fig_roc(td, preds, metrics, out):
 
 
 def fig_shift(decomp, out):
-    """Main figure: macro-F1 as leakage, then the class ratio, change."""
+    """main figure -> macro f1 as leakage changes, then the class ratio"""
     d = decomp[(decomp.metric == "macro_f1") & (decomp.kind == "level")]
     models = [m for m in MODELS if m in set(d.model)]
     steps = [("A_bal_published_50_50", "Balanced test\nas published\n50:50"),
@@ -376,13 +383,14 @@ def fig_shift(decomp, out):
 
 
 def fig_threshold(td, preds, table, out):
-    """Left: macro-F1 at each threshold. Right: macro-F1 per mitigation."""
+    """left -> macro f1 at each threshold / right -> macro f1 per mitigation"""
     d = table[table.subset == "test_imb_published"]
     models = [m for m in MODELS if m in preds]
     fig, (ax, bx) = plt.subplots(1, 2, figsize=(6.5, 3.5), width_ratios=[1, 1.05])
     mask = td.masks["test_imb_published"]
     y = td.y[mask]
-    grid = 1 / (1 + np.exp(-np.linspace(np.log(1e-4), -np.log(1e-2), 300)))  # evenly spaced on the logit axis
+    # evenly spaced on the logit axis
+    grid = 1 / (1 + np.exp(-np.linspace(np.log(1e-4), -np.log(1e-2), 300)))
     for m in models:
         s = td.scores(preds[m])[mask]
         sens = np.array([(s[y == 1] >= t).mean() for t in grid])
@@ -401,7 +409,7 @@ def fig_threshold(td, preds, table, out):
     ax.set_title("Outlined marker: threshold\nchosen on validation", loc="left")
     ax.legend(fontsize=7, loc="lower left", handlelength=2.4)
 
-    # Strategy is shown by marker shape and grey level, so it cannot be confused with model colour.
+    # strategy shows up as marker shape + gray level so it cant get mixed up w/ model color
     strategies = [("default_0.5", "Threshold 0.5", "o", "white"), ("tuned_on_val_8to1", "Tuned on validation", "D", "black"),
                   ("prior_shift_8to1", "Prior-shift formula", "^", "#888888"), ("class_weighted_0.5", "Class weights", "s", "#cccccc")]
     for k, m in enumerate(models):
